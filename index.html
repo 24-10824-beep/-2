@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BMS Monitor | 배터리 용량 및 전력 모니터링 시스템</title>
+  <!-- Outfit Google Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="style.css">
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="app-container">
+    <!-- Sidebar Controls -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="logo">
+          <div class="logo-icon">
+            <i data-lucide="battery-charging" class="glow-icon"></i>
+          </div>
+          <span class="logo-text">BMS<span class="highlight">Monitor</span></span>
+        </div>
+        <div class="status-indicator">
+          <span class="status-dot online" id="bms-comm-status"></span>
+          <span class="status-text" id="bms-comm-text">BMS 연결됨</span>
+        </div>
+      </div>
+
+      <!-- Config panel inside sidebar -->
+      <div class="sidebar-config">
+        <h3>배터리 팩 사양 설정</h3>
+        
+        <div class="config-group">
+          <label for="battery-chemistry">배터리 화학 종류</label>
+          <select id="battery-chemistry" class="form-select">
+            <option value="li_ion" selected>리튬 이온 (Li-ion, 3.7V)</option>
+            <option value="lifepo4">리튬 인산철 (LiFePO4, 3.2V)</option>
+            <option value="lead_acid">납축전지 (Lead-Acid, 12V)</option>
+          </select>
+        </div>
+
+        <div class="config-group">
+          <label for="nominal-capacity">공칭 용량 (Capacity)</label>
+          <div class="input-with-unit">
+            <input type="number" id="nominal-capacity" min="0.5" max="100.0" step="0.5" value="5.0">
+            <span class="unit">Ah</span>
+          </div>
+        </div>
+
+        <div class="config-group">
+          <label for="cell-configuration">셀 직렬 연결 (S)</label>
+          <div class="input-with-unit">
+            <input type="number" id="cell-configuration" min="1" max="16" step="1" value="1">
+            <span class="unit">S</span>
+          </div>
+        </div>
+
+        <div class="config-group">
+          <label for="cell-configuration-p">셀 병렬 연결 (P)</label>
+          <div class="input-with-unit">
+            <input type="number" id="cell-configuration-p" min="1" max="10" step="1" value="1">
+            <span class="unit">P</span>
+          </div>
+          <span class="helper-text" id="pack-voltage-range">정격 전압: 3.7 V (3.0V ~ 4.2V)</span>
+          <span class="helper-text" id="pack-capacity-total" style="color: var(--success); display: block; margin-top: 0.15rem;">총 용량: 5.0 Ah</span>
+        </div>
+
+        <div class="config-divider"></div>
+
+        <h3>BMS 안전 보호 임계치</h3>
+        <div class="config-group">
+          <label for="threshold-ovp">과전압 보호 (OVP)</label>
+          <div class="input-with-unit">
+            <input type="number" id="threshold-ovp" step="0.1" value="4.25">
+            <span class="unit">V/셀</span>
+          </div>
+        </div>
+
+        <div class="config-group">
+          <label for="threshold-uvp">저전압 보호 (UVP)</label>
+          <div class="input-with-unit">
+            <input type="number" id="threshold-uvp" step="0.1" value="2.8">
+            <span class="unit">V/셀</span>
+          </div>
+        </div>
+
+        <div class="config-group">
+          <label for="threshold-ocp">과전류 보호 (OCP)</label>
+          <div class="input-with-unit">
+            <input type="number" id="threshold-ocp" step="1" value="12">
+            <span class="unit">A</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="theme-toggle-container">
+          <span>테마 변경</span>
+          <button id="theme-toggle-btn" class="theme-btn" aria-label="테마 전환">
+            <i data-lucide="moon" class="dark-icon"></i>
+            <i data-lucide="sun" class="light-icon"></i>
+          </button>
+        </div>
+        <div class="version">v2.1.0 (Simulation)</div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Top Header -->
+      <header class="main-header">
+        <div class="header-title-area">
+          <h1>배터리 실시간 상태 모니터 (BMS)</h1>
+          <p class="subtitle">실시간 전압, 전류 측정을 통해 정밀 잔존 용량(SoC)을 추정합니다.</p>
+        </div>
+        <div class="header-widgets">
+          <div class="time-widget">
+            <i data-lucide="clock"></i>
+            <span id="runtime-display">가동 시간: 00:00:00</span>
+          </div>
+          <div class="state-badge" id="bms-state-badge">
+            <span class="dot"></span>
+            <span class="label" id="bms-state-text">대기 중</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Safety Protection Status Flag Cards -->
+      <section class="safety-dashboard-row">
+        <div class="safety-indicator-card ok" id="flag-ovp">
+          <div class="icon-label">
+            <i data-lucide="arrow-up-circle"></i>
+            <span>과전압 차단 (OVP)</span>
+          </div>
+          <span class="status-val" id="flag-ovp-status">정상 (PASS)</span>
+        </div>
+        <div class="safety-indicator-card ok" id="flag-uvp">
+          <div class="icon-label">
+            <i data-lucide="arrow-down-circle"></i>
+            <span>저전압 차단 (UVP)</span>
+          </div>
+          <span class="status-val" id="flag-uvp-status">정상 (PASS)</span>
+        </div>
+        <div class="safety-indicator-card ok" id="flag-ocp">
+          <div class="icon-label">
+            <i data-lucide="zap"></i>
+            <span>과전류 차단 (OCP)</span>
+          </div>
+          <span class="status-val" id="flag-ocp-status">정상 (PASS)</span>
+        </div>
+        <div class="safety-indicator-card ok" id="flag-otp">
+          <div class="icon-label">
+            <i data-lucide="thermometer"></i>
+            <span>과온도 차단 (OTP)</span>
+          </div>
+          <span class="status-val" id="flag-otp-status">정상 (PASS)</span>
+        </div>
+      </section>
+
+      <!-- Main Columns Grid -->
+      <div class="dashboard-grid-layout">
+        
+        <!-- Left Column: Battery Visualizer & Gauges -->
+        <div class="dashboard-column-left">
+          <!-- Main Battery Cell Card -->
+          <div class="glass-card battery-display-card">
+            <div class="card-header">
+              <div class="title-with-icon">
+                <i data-lucide="battery" class="text-primary"></i>
+                <h3>배터리 팩 잔량 상태</h3>
+              </div>
+              <span id="recalibration-indicator" class="badge-recal">Coulomb Counting Calibrated</span>
+            </div>
+            
+            <div class="battery-visualizer-container">
+              <!-- Animated Battery Shape -->
+              <div class="battery-outer-shell">
+                <div class="battery-terminal"></div>
+                <div class="battery-inner-fill-container">
+                  <div class="battery-fill-bar" id="battery-level-fill">
+                    <!-- Energy wave effects -->
+                    <div class="wave"></div>
+                    <div class="wave"></div>
+                    <!-- Bubbles inside for charging animation -->
+                    <div class="bubble-container" id="bubble-container"></div>
+                  </div>
+                  <!-- Floating Charger Lightning Bolt -->
+                  <div class="charge-icon-overlay" id="charge-overlay">
+                    <i data-lucide="zap" class="charge-bolt"></i>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Metrics inside visualizer -->
+              <div class="battery-spec-details">
+                <div class="soc-percentage-text" id="soc-percent">--%</div>
+                <div class="capacity-ratio-text" id="capacity-ratio">--.- Ah / --.- Ah</div>
+                <div class="energy-ratio-text" id="energy-ratio">--.- Wh / --.- Wh</div>
+                <div class="time-estimate-box" id="time-estimate">
+                  <i data-lucide="hourglass"></i>
+                  <span id="time-estimate-text">계산 중...</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Sensors Gauge Grid -->
+          <div class="live-metrics-meters-grid">
+            <!-- Voltage Card -->
+            <div class="glass-card meter-card">
+              <span class="meter-label">실시간 전압 (Voltage)</span>
+              <span class="meter-value text-voltage" id="meter-voltage">--.- V</span>
+              <div class="meter-sub">
+                <span class="label">셀 평균:</span>
+                <span id="avg-cell-voltage">--.- V</span>
+              </div>
+            </div>
+            <!-- Current Card -->
+            <div class="glass-card meter-card">
+              <span class="meter-label">실시간 전류 (Current)</span>
+              <span class="meter-value text-current" id="meter-current">--.- A</span>
+              <div class="meter-sub">
+                <i data-lucide="arrow-right-left" id="current-direction-icon"></i>
+                <span id="current-status-desc">대기 중</span>
+              </div>
+            </div>
+            <!-- Power Card -->
+            <div class="glass-card meter-card">
+              <span class="meter-label">실시간 전력 (Power)</span>
+              <span class="meter-value text-power" id="meter-power">--.- W</span>
+              <div class="meter-sub">
+                <span class="label">상태:</span>
+                <span id="power-direction">0.0W</span>
+              </div>
+            </div>
+            <!-- Temp Card -->
+            <div class="glass-card meter-card">
+              <span class="meter-label">셀 온도 (Temperature)</span>
+              <span class="meter-value text-temp" id="meter-temp">--.- °C</span>
+              <div class="meter-sub">
+                <span class="label">방열 상태:</span>
+                <span id="temp-status-desc">보통</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Physics Equations Tracker Card -->
+          <div class="glass-card physics-tracker-card" style="padding: 1.25rem;">
+            <div class="card-header" style="padding: 0 0 0.75rem 0; border-bottom: 1px solid var(--card-border); margin-bottom: 0.85rem;">
+              <div class="title-with-icon">
+                <i data-lucide="calculator" class="text-primary"></i>
+                <h3 style="font-size: 0.95rem;">실시간 물리/전기 법칙 계산기</h3>
+              </div>
+            </div>
+            <div class="equations-body" style="display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.85rem; line-height: 1.6;">
+              <!-- Ohm's Law -->
+              <div class="equation-item" style="background: var(--bg-primary); padding: 0.65rem 0.85rem; border-radius: var(--border-radius-sm); border: 1px solid var(--card-border);">
+                <div style="display: flex; justify-content: space-between; font-weight: 600; color: var(--voltage-color); margin-bottom: 0.15rem;">
+                  <span>옴의 법칙 (Ohm's Law)</span>
+                  <span>V_pack = S * [V_ocv + (I/P * R_cell)]</span>
+                </div>
+                <div id="calc-ohms-law" style="font-family: monospace; color: var(--text-muted); font-size: 0.75rem;">
+                  --.- V = --.- V + (--.- A * --.---- Ω)
+                </div>
+              </div>
+              <!-- Power Formula -->
+              <div class="equation-item" style="background: var(--bg-primary); padding: 0.65rem 0.85rem; border-radius: var(--border-radius-sm); border: 1px solid var(--card-border);">
+                <div style="display: flex; justify-content: space-between; font-weight: 600; color: var(--power-color); margin-bottom: 0.15rem;">
+                  <span>전력 계산 공식 (Electric Power)</span>
+                  <span>P = V_pack * I</span>
+                </div>
+                <div id="calc-power-law" style="font-family: monospace; color: var(--text-muted); font-size: 0.75rem;">
+                  --.- W = --.- V * --.- A
+                </div>
+              </div>
+              <!-- Coulomb Counting -->
+              <div class="equation-item" style="background: var(--bg-primary); padding: 0.65rem 0.85rem; border-radius: var(--border-radius-sm); border: 1px solid var(--card-border);">
+                <div style="display: flex; justify-content: space-between; font-weight: 600; color: var(--primary); margin-bottom: 0.15rem;">
+                  <span>쿨롱 카운팅 (Coulomb Counting)</span>
+                  <span>ΔQ = (I * Δt) / 3600</span>
+                </div>
+                <div id="calc-coulomb-law" style="font-family: monospace; color: var(--text-muted); font-size: 0.75rem;">
+                  ΔQ = --.------ Ah (새로운 충방전 적산량)
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Control Sliders & Charts -->
+        <div class="dashboard-column-right">
+          <!-- Simulation Load / Charge Control Card -->
+          <div class="glass-card control-panel-card">
+            <div class="card-header">
+              <div class="title-with-icon">
+                <i data-lucide="sliders-horizontal" class="text-primary"></i>
+                <h3>부하 및 충전 시뮬레이션 제어</h3>
+              </div>
+            </div>
+            
+            <div class="controls-body">
+              <!-- Load slider (Discharge) -->
+              <div class="slider-control-group">
+                <div class="slider-labels">
+                  <div class="label-info">
+                    <i data-lucide="lightbulb" class="text-warn"></i>
+                    <span>방전 부하 (Discharge Load)</span>
+                  </div>
+                  <span class="val" id="val-load-current">0.0 A</span>
+                </div>
+                <input type="range" id="slider-load" min="0.0" max="15.0" step="0.1" value="0.0" class="slider-range">
+                <div class="range-ticks">
+                  <span>0A (꺼짐)</span>
+                  <span>5A (약한 부하)</span>
+                  <span>10A (중부하)</span>
+                  <span>15A (최대 부하)</span>
+                </div>
+              </div>
+
+              <!-- Charger Slider (Charge) -->
+              <div class="slider-control-group charging-control-wrapper">
+                <div class="slider-labels">
+                  <div class="label-info">
+                    <i data-lucide="plug-zap" class="text-success"></i>
+                    <span>충전 전원 공급기 (Charger Power)</span>
+                  </div>
+                  <div class="charger-toggle-wrapper">
+                    <button id="btn-charger-toggle" class="btn-toggle-switch">OFF</button>
+                  </div>
+                </div>
+                
+                <div class="charger-settings-grid">
+                  <div class="setting-item">
+                    <label for="slider-charge-current">충전 전류 한도</label>
+                    <div class="slider-with-label">
+                      <input type="range" id="slider-charge-current" min="0.5" max="8.0" step="0.1" value="2.0" class="slider-range" disabled>
+                      <span class="slide-indicator-val" id="val-charge-current">2.0 A</span>
+                    </div>
+                  </div>
+                  <div class="setting-item">
+                    <label for="slider-charge-voltage">충전기 설정 전압</label>
+                    <div class="slider-with-label">
+                      <input type="range" id="slider-charge-voltage" min="3.0" max="5.0" step="0.05" value="4.2" class="slider-range" disabled>
+                      <span class="slide-indicator-val" id="val-charge-voltage">4.20 V</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Ambient / Test Operations -->
+              <div class="btn-operations-row">
+                <div class="sim-speed-btn-group">
+                  <span class="label">가속도:</span>
+                  <button class="btn-speed active" data-ratio="1">1x</button>
+                  <button class="btn-speed" data-ratio="10">10x</button>
+                  <button class="btn-speed" data-ratio="60">60x (1분/초)</button>
+                </div>
+                
+                <button id="btn-simulate-spike" class="btn btn-outline btn-danger">
+                  <i data-lucide="shield-alert"></i> 단락 (Short-Circuit) 스파이크
+                </button>
+                <button id="btn-bms-reset" class="btn btn-primary btn-bms-rearm" disabled>
+                  <i data-lucide="power"></i> BMS 보호 차단 해제 (Rearm)
+                </button>
+              </div>
+
+              <div class="config-divider" style="margin: 1rem 0 0.75rem 0;"></div>
+
+              <!-- BMS Fault Injection Section -->
+              <div class="fault-injection-section">
+                <h4 style="font-size: 0.8rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px; margin-bottom: 0.6rem;">BMS 보호 기능 강제 테스트 (Fault Injection)</h4>
+                <div class="fault-buttons-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 0.25rem;">
+                  <button id="btn-test-ovp" class="btn btn-outline btn-danger" style="font-size: 0.72rem; justify-content: center; padding: 0.5rem 0.25rem; font-weight: 700;">과전압 (OVP)</button>
+                  <button id="btn-test-uvp" class="btn btn-outline btn-danger" style="font-size: 0.72rem; justify-content: center; padding: 0.5rem 0.25rem; font-weight: 700;">저전압 (UVP)</button>
+                  <button id="btn-test-ocp" class="btn btn-outline btn-danger" style="font-size: 0.72rem; justify-content: center; padding: 0.5rem 0.25rem; font-weight: 700;">과전류 (OCP)</button>
+                  <button id="btn-test-otp" class="btn btn-outline btn-danger" style="font-size: 0.72rem; justify-content: center; padding: 0.5rem 0.25rem; font-weight: 700;">과온도 (OTP)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Charts Card -->
+          <div class="glass-card chart-card">
+            <div class="card-header">
+              <div class="title-with-icon">
+                <i data-lucide="trending-up" class="text-primary"></i>
+                <h3>실시간 배터리 거동 곡선 (Telemetry)</h3>
+              </div>
+              <div class="chart-legend">
+                <span class="legend-item"><span class="legend-color volt-line"></span>전압(V)</span>
+                <span class="legend-item"><span class="legend-color amp-line"></span>전류(A)</span>
+                <span class="legend-item"><span class="legend-color soc-line"></span>SoC(%)</span>
+              </div>
+            </div>
+            <div class="chart-container-wrapper">
+              <canvas id="bmsChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Historical Logs Table -->
+      <section class="logs-card glass-card">
+        <div class="card-header logs-header-flex">
+          <div class="title-with-icon">
+            <i data-lucide="terminal" class="text-primary"></i>
+            <h3>BMS 이벤트 및 에러 보호 로그</h3>
+          </div>
+          <button id="btn-export-logs" class="btn btn-secondary">
+            <i data-lucide="download"></i> Excel/CSV 로그 내보내기
+          </button>
+        </div>
+        
+        <div class="table-wrapper">
+          <table class="logs-table">
+            <thead>
+              <tr>
+                <th style="width: 15%">시간</th>
+                <th style="width: 15%">전압 (V)</th>
+                <th style="width: 15%">전류 (A)</th>
+                <th style="width: 15%">잔량 (SoC %)</th>
+                <th style="width: 15%">온도 (°C)</th>
+                <th style="width: 25%">이벤트 세부 내용</th>
+              </tr>
+            </thead>
+            <tbody id="bms-logs-body">
+              <!-- Dynamically populated by JS -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Audio elements & notification toast wrapper -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Scripts -->
+  <script src="app.js"></script>
+</body>
+</html>
